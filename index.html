@@ -998,6 +998,26 @@ let checkinChartRange = 30;
 let historyPage = 0;
 let activeTab = 'register';
 
+// ── Checkin item sets ──
+// Dates before CHECKIN_CUTOFF use OLD_FIXED (5 items) so historical completion rates stay unchanged.
+const CHECKIN_CUTOFF = '2026-08-25';
+const OLD_FIXED = [
+  { key: 'breakfast', icon: '🌅', label: '早餐' },
+  { key: 'lunch',    icon: '🍱',  label: '午餐' },
+  { key: 'dinner',   icon: '🌙',  label: '晚餐' },
+  { key: 'exercise', icon: '💪',  label: '運動' },
+  { key: 'sleep',    icon: '😴',  label: '睡眠' },
+];
+const NEW_FIXED = [
+  { key: 'no_sugar',     icon: '💧', label: '不喝含糖飲料' },
+  { key: 'sleep',        icon: '🌙', label: '22:00就寢' },
+  { key: 'exercise',     icon: '💪', label: '運動' },
+  { key: 'healthy_meal', icon: '🥗', label: '一餐健康飲食' },
+];
+function fixedItemsFor(date) {
+  return date >= CHECKIN_CUTOFF ? NEW_FIXED : OLD_FIXED;
+}
+
 // ── Utilities ──
 function today() {
   const d = new Date();
@@ -1093,10 +1113,10 @@ async function loadCheckinsForDate(date, user = currentUser) {
     if (!checkinsData[user]) checkinsData[user] = {};
     checkinsData[user][date] = snap.exists()
       ? snap.data()
-      : { breakfast: false, lunch: false, dinner: false, exercise: false, sleep: false, custom: {} };
+      : { custom: {} };
   } catch {
     if (!checkinsData[user]) checkinsData[user] = {};
-    checkinsData[user][date] = { breakfast: false, lunch: false, dinner: false, exercise: false, sleep: false, custom: {} };
+    checkinsData[user][date] = { custom: {} };
   }
   return checkinsData[user][date];
 }
@@ -1130,7 +1150,6 @@ function renderCheckinChart() {
   if (!canvas) return;
   if (checkinChart) { checkinChart.destroy(); checkinChart = null; }
 
-  const fixedKeys = ['breakfast','lunch','dinner','exercise','sleep'];
   const colors = { ChinYu: '#007aff', Chen: '#ff3b30' };
 
   const cutoff = new Date();
@@ -1141,7 +1160,7 @@ function renderCheckinChart() {
   const activeUsers = USERS.filter(name => {
     const userData = checkinsData[name] || {};
     return Object.values(userData).some(h =>
-      fixedKeys.some(k => h[k]) || Object.values(h.custom || {}).some(v => v)
+      Object.entries(h).some(([k, v]) => k !== 'custom' && v) || Object.values(h.custom || {}).some(v => v)
     );
   });
   if (!activeUsers.length) {
@@ -1165,12 +1184,13 @@ function renderCheckinChart() {
   const datasets = activeUsers.map(name => {
     const c = colors[name];
     const customs = customHabits[name] || [];
-    const totalItems = fixedKeys.length + customs.length;
     const userData = checkinsData[name] || {};
     const pctData = dates.map(d => {
       const h = userData[d];
+      const fixed = fixedItemsFor(d);
+      const totalItems = fixed.length + customs.length;
       if (!h || totalItems === 0) return null;
-      const done = fixedKeys.filter(k => h[k]).length
+      const done = fixed.filter(f => h[f.key]).length
         + customs.filter(c => h.custom && h.custom[c]).length;
       return Math.round(done / totalItems * 100);
     });
@@ -1232,10 +1252,10 @@ function getCheckinPct(date) {
   const habits = checkinsData[currentUser] && checkinsData[currentUser][date];
   if (!habits) return -1;
   const customs = customHabits[currentUser] || [];
-  const fixedKeys = ['breakfast','lunch','dinner','exercise','sleep'];
-  const total = fixedKeys.length + customs.length;
+  const fixed = fixedItemsFor(date);
+  const total = fixed.length + customs.length;
   if (total === 0) return -1;
-  const checked = fixedKeys.filter(k => habits[k]).length
+  const checked = fixed.filter(f => habits[f.key]).length
     + customs.filter(c => habits.custom && habits.custom[c]).length;
   return Math.round(checked / total * 100);
 }
@@ -1270,13 +1290,7 @@ async function renderCheckinCard() {
   const habits = await loadCheckinsForDate(checkinDate);
   const customs = customHabits[currentUser] || [];
 
-  const fixedItems = [
-    { key: 'breakfast', icon: '🌅', label: '早餐' },
-    { key: 'lunch',    icon: '🍱',  label: '午餐' },
-    { key: 'dinner',   icon: '🌙',  label: '晚餐' },
-    { key: 'exercise', icon: '💪',  label: '運動' },
-    { key: 'sleep',    icon: '😴',  label: '睡眠' },
-  ];
+  const fixedItems = fixedItemsFor(checkinDate);
 
   const totalItems = fixedItems.length + customs.length;
   const checked = fixedItems.filter(f => habits[f.key]).length
@@ -1384,7 +1398,7 @@ async function renderCheckinCard() {
 window._toggleCheckin = async (fixedKey, customKeyEnc) => {
   if (!checkinsData[currentUser]) checkinsData[currentUser] = {};
   if (!checkinsData[currentUser][checkinDate]) {
-    checkinsData[currentUser][checkinDate] = { breakfast: false, lunch: false, dinner: false, exercise: false, sleep: false, custom: {} };
+    checkinsData[currentUser][checkinDate] = { custom: {} };
   }
   const habits = checkinsData[currentUser][checkinDate];
   if (fixedKey) {
@@ -1402,9 +1416,9 @@ window._toggleCheckin = async (fixedKey, customKeyEnc) => {
   if (_animEl) { _animEl.classList.remove('pop'); void _animEl.offsetWidth; _animEl.classList.add('pop'); }
   const h2 = checkinsData[currentUser][checkinDate];
   const customs2 = customHabits[currentUser] || [];
-  const fixedKeys = ['breakfast','lunch','dinner','exercise','sleep'];
-  const total2 = fixedKeys.length + customs2.length;
-  const done2 = fixedKeys.filter(k => h2[k]).length + customs2.filter(c => h2.custom && h2.custom[c]).length;
+  const fixed2 = fixedItemsFor(checkinDate);
+  const total2 = fixed2.length + customs2.length;
+  const done2 = fixed2.filter(f => h2[f.key]).length + customs2.filter(c => h2.custom && h2.custom[c]).length;
   if (total2 > 0 && done2 === total2) {
     toast('🎉 今日打卡全部完成！太棒了！', 3000);
   } else {
@@ -1958,7 +1972,7 @@ function buildUI() {
 
     </div><!-- /tab-history -->
 
-    <div style="text-align:center;padding:12px 0 4px;font-size:11px;color:var(--ink-soft);opacity:0.5;">v2026.07.01.12</div>
+    <div style="text-align:center;padding:12px 0 4px;font-size:11px;color:var(--ink-soft);opacity:0.5;">v2026.08.25.01</div>
   `;
 
   // Event listeners
