@@ -1,4 +1,4 @@
-const CACHE = 'weight-tracker-v4';
+const CACHE = 'weight-tracker-v5';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
