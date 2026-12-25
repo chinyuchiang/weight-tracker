@@ -1722,28 +1722,14 @@ function dateSeries(startStr, endStr, stepDays) {
   return out;
 }
 
-// Longer ranges get denser data, so switch from raw daily points to smoothed / weekly series.
-function chartMode() {
-  if (chartRange <= 30) return 'daily';
-  if (chartRange <= 90) return 'smooth';
-  return 'weekly';
-}
-
-const CHART_MODE_NOTES = {
-  daily: '每日紀錄，☆ 為不健康標記',
-  smooth: '淡點為每日紀錄，實線為 7 日平均',
-  weekly: '每個點為該週平均體重',
-};
-
 function renderChart() {
   const canvas = document.getElementById('weightChart');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (chart) { chart.destroy(); chart = null; }
 
-  const mode = chartMode();
   const note = document.getElementById('chartModeNote');
-  if (note) note.textContent = CHART_MODE_NOTES[mode];
+  if (note) note.textContent = '淡點為每日紀錄，實線為 7 日平均，☆ 為不健康標記';
 
   const endStr = today();
   const cutoff = new Date();
@@ -1757,9 +1743,7 @@ function renderChart() {
   const earliest = USERS.flatMap(n => entriesByUser[n].map(e => e.date)).sort()[0] || endStr;
   const startStr = chartRange === 9999 ? earliest : cutoffStr;
 
-  const keys = mode === 'weekly'
-    ? dateSeries(periodKey(startStr, 'week'), periodKey(endStr, 'week'), 7)
-    : dateSeries(startStr, endStr, 1);
+  const keys = dateSeries(startStr, endStr, 1);
   const spansYears = keys.length && keys[0].slice(0, 4) !== keys[keys.length - 1].slice(0, 4);
 
   const colors = { ChinYu: '#007aff', Chen: '#ff3b30' };
@@ -1771,53 +1755,30 @@ function renderChart() {
     entries.forEach(e => { byDate[e.date] = e; });
     const sets = [];
 
-    if (mode === 'weekly') {
-      const weeks = {};
-      entries.forEach(e => {
-        const k = periodKey(e.date, 'week');
-        (weeks[k] = weeks[k] || []).push(e.weight);
-      });
-      sets.push({
-        label: name, user: name, kind: 'weekly',
-        data: keys.map(k => weeks[k] ? +(weeks[k].reduce((s, w) => s + w, 0) / weeks[k].length).toFixed(1) : null),
-        counts: keys.map(k => weeks[k] ? weeks[k].length : 0),
-        borderColor: c, backgroundColor: c, borderWidth: 2.5,
-        tension: 0.3, spanGaps: true, pointRadius: 3, pointHoverRadius: 6,
-      });
-    } else {
-      const isUnhealthy = keys.map(k => !!(byDate[k] && byDate[k].unhealthy));
-      const raw = {
-        label: mode === 'daily' ? name : `${name} 每日`, user: name, kind: 'raw',
-        data: keys.map(k => byDate[k] ? byDate[k].weight : null),
-        unhealthy: isUnhealthy,
-        borderColor: c, borderWidth: 2,
-        tension: 0.3, spanGaps: true,
-        pointRadius: isUnhealthy.map(u => u ? 7 : 3),
-        pointHoverRadius: isUnhealthy.map(u => u ? 9 : 6),
-        pointBackgroundColor: isUnhealthy.map(u => u ? '#af52de' : c),
-        pointStyle: isUnhealthy.map(u => u ? 'star' : 'circle'),
-      };
-      if (mode === 'smooth') {
-        Object.assign(raw, {
-          showLine: false, hideInLegend: true, borderColor: c + '55',
-          pointRadius: isUnhealthy.map(u => u ? 6 : 2),
-          pointBackgroundColor: isUnhealthy.map(u => u ? '#af52de' : c + '55'),
-        });
-        const trend = keys.map(k => {
-          const from = new Date(k + 'T00:00:00');
-          from.setDate(from.getDate() - 6);
-          const fromStr = fmtDate(from);
-          const win = entries.filter(e => e.date >= fromStr && e.date <= k);
-          return win.length ? +(win.reduce((s, e) => s + e.weight, 0) / win.length).toFixed(1) : null;
-        });
-        sets.push({
-          label: name, user: name, kind: 'trend', data: trend,
-          borderColor: c, backgroundColor: c, borderWidth: 2.5,
-          tension: 0.35, spanGaps: true, pointRadius: 0, pointHoverRadius: 5,
-        });
-      }
-      sets.push(raw);
-    }
+    // Same form for every range: daily readings as faint dots, 7-day average as the line, so ranges read alike.
+    const isUnhealthy = keys.map(k => !!(byDate[k] && byDate[k].unhealthy));
+    const trend = keys.map(k => {
+      const from = new Date(k + 'T00:00:00');
+      from.setDate(from.getDate() - 6);
+      const fromStr = fmtDate(from);
+      const win = entries.filter(e => e.date >= fromStr && e.date <= k);
+      return win.length ? +(win.reduce((s, e) => s + e.weight, 0) / win.length).toFixed(1) : null;
+    });
+    sets.push({
+      label: name, user: name, kind: 'trend', data: trend,
+      borderColor: c, backgroundColor: c, borderWidth: 2.5,
+      tension: 0.35, spanGaps: true, pointRadius: 0, pointHoverRadius: 5,
+    });
+    sets.push({
+      label: `${name} 每日`, user: name, kind: 'raw', hideInLegend: true,
+      data: keys.map(k => byDate[k] ? byDate[k].weight : null),
+      unhealthy: isUnhealthy,
+      showLine: false, borderColor: c + '55',
+      pointRadius: isUnhealthy.map(u => u ? 6 : 2.5),
+      pointHoverRadius: isUnhealthy.map(u => u ? 9 : 5),
+      pointBackgroundColor: isUnhealthy.map(u => u ? '#af52de' : c + '55'),
+      pointStyle: isUnhealthy.map(u => u ? 'star' : 'circle'),
+    });
 
     const goal = goalWeight[name];
     if (goal > 0) {
@@ -1850,17 +1811,13 @@ function renderChart() {
         },
         tooltip: {
           callbacks: {
-            title: items => {
-              const k = keys[items[0].dataIndex];
-              return mode === 'weekly' ? periodLabel(k, 'week') : k;
-            },
+            title: items => keys[items[0].dataIndex],
             label: item => {
               if (item.parsed.y === null) return null;
               const ds = item.dataset;
               const y = item.parsed.y.toFixed(1);
               if (ds.kind === 'goal') return `${ds.user} 目標: ${y} kg`;
               if (ds.kind === 'trend') return `${ds.user} 7 日平均: ${y} kg`;
-              if (ds.kind === 'weekly') return `${ds.user} 週平均: ${y} kg（${ds.counts[item.dataIndex]} 筆）`;
               return `${ds.user}: ${y} kg${ds.unhealthy[item.dataIndex] ? ' ☠️' : ''}`;
             }
           }
@@ -2255,7 +2212,7 @@ function buildUI() {
 
     </div><!-- /tab-history -->
 
-    <div style="text-align:center;padding:12px 0 4px;font-size:11px;color:var(--ink-soft);opacity:0.5;">v2026.12.26.02</div>
+    <div style="text-align:center;padding:12px 0 4px;font-size:11px;color:var(--ink-soft);opacity:0.5;">v2026.12.26.03</div>
   `;
 
   // Event listeners
