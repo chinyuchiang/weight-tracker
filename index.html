@@ -458,16 +458,17 @@
     .miss-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .miss-tile { background: var(--mist); border-radius: 10px; padding: 12px; text-align: center; }
     .miss-val { display: block; font-family: 'DM Serif Display', serif; font-size: 26px; line-height: 1.1; color: var(--ink); }
-    .miss-tile:first-child .miss-val { color: var(--coral); }
+    .miss-tile:first-child .miss-val { color: var(--mint-dark); }
+    .miss-tile:nth-child(2) .miss-val { color: var(--coral); }
     .miss-lbl { display: block; margin-top: 4px; font-size: 11px; color: var(--ink-soft); line-height: 1.4; }
     .miss-items { display: flex; flex-direction: column; gap: 8px; }
-    .miss-item { display: grid; grid-template-columns: 130px 1fr 72px; align-items: center; gap: 10px; font-size: 13px; color: var(--ink); }
+    .miss-item { display: grid; grid-template-columns: 110px 1fr 72px; align-items: center; gap: 10px; font-size: 13px; color: var(--ink); }
     .miss-bar { height: 8px; border-radius: 999px; background: var(--border); overflow: hidden; }
-    .miss-bar-fill { height: 100%; border-radius: 999px; background: var(--coral); }
+    .miss-bar-fill { height: 100%; border-radius: 999px; background: var(--mint); }
     .miss-item-val { text-align: right; font-weight: 600; }
     .miss-item-val small { display: block; font-size: 11px; font-weight: 400; color: var(--ink-soft); }
     @media (max-width: 480px) {
-      .miss-item { grid-template-columns: 110px 1fr 60px; }
+      .miss-item { grid-template-columns: 96px 1fr 64px; }
       .miss-val { font-size: 22px; }
     }
     .chart-note { margin-top: 8px; font-size: 12px; color: var(--ink-soft); opacity: 0.7; }
@@ -1236,73 +1237,65 @@ async function saveCheckinToFirestore(date) {
   try { await setDoc(ref, checkinsData[currentUser][date]); } catch {}
 }
 
-// A day counts as missed only when nothing was checked; partial days still count as checked in.
-// Today is left out until it has a checkin, so the rate does not jump every morning.
-function checkinMissStats(user) {
-  const days = checkinsData[user] || {};
-  const doneDates = Object.keys(days).filter(d => hasCheckinOn(d, user)).sort();
-  if (!doneDates.length) return null;
+// Counts days with a weight entry, from the first entry up to today.
+// Today is left out until it has an entry, so the rate does not drop every morning.
+function weightFillStats(user) {
+  const entryDates = new Set((data[user] || []).filter(e => e.weight > 0).map(e => e.date));
+  if (!entryDates.size) return null;
 
+  const first = [...entryDates].sort()[0];
   const t = today();
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
-  const endStr = hasCheckinOn(t, user) ? t : fmtDate(yesterday);
-  const dates = dateSeries(doneDates[0], endStr, 1);
-  const customs = customHabits[user] || [];
+  const endStr = entryDates.has(t) ? t : fmtDate(yesterday);
+  const dates = first <= endStr ? dateSeries(first, endStr, 1) : [first];
 
-  let missedDays = 0, perfectDays = 0, totalItems = 0, doneItems = 0;
+  let filledDays = 0, longestGap = 0, gap = 0;
+  const months = new Map();
   dates.forEach(d => {
-    const h = days[d] || {};
-    const fixed = fixedItemsFor(d);
-    const done = fixed.filter(f => h[f.key]).length + customs.filter(c => h.custom && h.custom[c]).length;
-    const total = fixed.length + customs.length;
-    totalItems += total;
-    doneItems += done;
-    if (!hasCheckinOn(d, user)) missedDays++;
-    else if (done === total) perfectDays++;
+    const filled = entryDates.has(d);
+    const m = d.slice(0, 7);
+    if (!months.has(m)) months.set(m, { key: m, days: 0, filled: 0 });
+    months.get(m).days++;
+    if (filled) { filledDays++; months.get(m).filled++; gap = 0; }
+    else { gap++; longestGap = Math.max(longestGap, gap); }
   });
 
-  // Per-item rates only cover the current fixed set, which started on CHECKIN_CUTOFF.
-  const itemDates = dates.filter(d => d >= CHECKIN_CUTOFF);
-  const perItem = NEW_FIXED.map(f => {
-    const missed = itemDates.filter(d => !(days[d] && days[d][f.key])).length;
-    return { ...f, missed, rate: itemDates.length ? missed / itemDates.length : 0 };
-  }).sort((a, b) => b.rate - a.rate);
-
   return {
-    first: doneDates[0], end: endStr, totalDays: dates.length,
-    missedDays, perfectDays,
-    missRate: missedDays / dates.length,
-    itemMissRate: totalItems ? 1 - doneItems / totalItems : 0,
-    perItem, itemDays: itemDates.length,
+    first, end: endStr, totalDays: dates.length, filledDays,
+    missedDays: dates.length - filledDays,
+    fillRate: filledDays / dates.length,
+    longestGap,
+    months: [...months.values()].reverse(),
   };
 }
 
 function renderMissStats() {
   const el = document.getElementById('missStats');
   if (!el) return;
-  const s = checkinMissStats(currentUser);
+  const s = weightFillStats(currentUser);
   if (!s) {
-    el.innerHTML = `<div class="history-empty">還沒有打卡紀錄<br><button class="btn btn-ghost period-empty-btn" id="missGoCheckin">前往打卡</button></div>`;
-    document.getElementById('missGoCheckin').onclick = () =>
+    el.innerHTML = `<div class="history-empty">還沒有體重紀錄<br><button class="btn btn-ghost period-empty-btn" id="missGoRegister">前往登記</button></div>`;
+    document.getElementById('missGoRegister').onclick = () =>
       document.querySelector('.tab-btn[data-tab="register"]').click();
     return;
   }
   const pct = r => `${Math.round(r * 100)}%`;
-  const itemRows = s.itemDays ? s.perItem.map(f => `
+  const monthRows = s.months.map(m => `
     <div class="miss-item">
-      <span class="miss-item-label">${f.icon} ${f.label}</span>
-      <div class="miss-bar"><div class="miss-bar-fill" style="width:${pct(f.rate)}"></div></div>
-      <span class="miss-item-val">${pct(f.rate)}<small>缺 ${f.missed} 天</small></span>
-    </div>`).join('') : '';
+      <span class="miss-item-label">${periodLabel(m.key, 'month')}</span>
+      <div class="miss-bar"><div class="miss-bar-fill" style="width:${pct(m.filled / m.days)}"></div></div>
+      <span class="miss-item-val">${pct(m.filled / m.days)}<small>${m.filled} / ${m.days} 天</small></span>
+    </div>`).join('');
   el.innerHTML = `
     <div class="miss-grid">
-      <div class="miss-tile"><span class="miss-val">${pct(s.missRate)}</span><span class="miss-lbl">缺卡率（缺 ${s.missedDays} / ${s.totalDays} 天）</span></div>
-      <div class="miss-tile"><span class="miss-val">${pct(s.itemMissRate)}</span><span class="miss-lbl">項目未完成率</span></div>
-      <div class="miss-tile"><span class="miss-val">${s.perfectDays}</span><span class="miss-lbl">全勤天數</span></div>
+      <div class="miss-tile"><span class="miss-val">${pct(s.fillRate)}</span><span class="miss-lbl">填寫率（${s.filledDays} / ${s.totalDays} 天）</span></div>
+      <div class="miss-tile"><span class="miss-val">${pct(1 - s.fillRate)}</span><span class="miss-lbl">缺卡率（缺 ${s.missedDays} 天）</span></div>
+      <div class="miss-tile"><span class="miss-val">${s.longestGap}</span><span class="miss-lbl">最長連續缺卡天數</span></div>
     </div>
-    ${itemRows ? `<div class="checkin-section-label">各項目缺卡率（${CHECKIN_CUTOFF} 起）</div><div class="miss-items">${itemRows}</div>` : ''}
-    <div class="chart-note">統計期間 ${s.first} ～ ${s.end}。當天一項都沒打才算缺卡；今天尚未打卡不計入。</div>`;
+    <div class="checkin-section-label">每月填寫率</div>
+    <div class="miss-items">${monthRows}</div>
+    <div class="chart-note">統計期間 ${s.first} ～ ${s.end}。有填體重的天數 ÷ 總天數；今天尚未填寫不計入。</div>`;
 }
 
 function renderCheckinChart() {
@@ -2166,14 +2159,6 @@ function buildUI() {
       <div class="chart-wrapper" id="checkinChartWrapper"><canvas id="checkinChartCanvas"></canvas></div>
     </div>
 
-    <!-- Checkin Miss Stats Card -->
-    <div class="card">
-      <div class="card-header">
-        <div class="card-title"><span class="dot" style="background:var(--coral)"></span>缺卡統計</div>
-      </div>
-      <div id="missStats"></div>
-    </div>
-
     <!-- Goal & BMI Card -->
     <div class="card">
       <div class="card-header">
@@ -2220,6 +2205,14 @@ function buildUI() {
       <div class="chart-note" id="chartModeNote"></div>
     </div>
 
+    <!-- Weight Fill Rate Card -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title"><span class="dot" style="background:var(--coral)"></span>體重填寫統計</div>
+      </div>
+      <div id="missStats"></div>
+    </div>
+
     </div><!-- /tab-charts -->
 
     <!-- Tab C: 紀錄 -->
@@ -2262,7 +2255,7 @@ function buildUI() {
 
     </div><!-- /tab-history -->
 
-    <div style="text-align:center;padding:12px 0 4px;font-size:11px;color:var(--ink-soft);opacity:0.5;">v2026.12.26.01</div>
+    <div style="text-align:center;padding:12px 0 4px;font-size:11px;color:var(--ink-soft);opacity:0.5;">v2026.12.26.02</div>
   `;
 
   // Event listeners
