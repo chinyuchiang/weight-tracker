@@ -2262,7 +2262,7 @@ function buildUI() {
 
     </div><!-- /tab-history -->
 
-    <div style="text-align:center;padding:12px 0 4px;font-size:11px;color:var(--ink-soft);opacity:0.5;">v2026.12.25.01</div>
+    <div style="text-align:center;padding:12px 0 4px;font-size:11px;color:var(--ink-soft);opacity:0.5;">v2026.12.26.01</div>
   `;
 
   // Event listeners
@@ -2434,7 +2434,7 @@ function buildUI() {
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
     document.querySelector(`[data-tab="${tabId}"]`).classList.add('active');
     document.getElementById('tab-' + tabId).classList.add('active');
-    if (tabId === 'charts') { renderChart(); renderCheckinChart(); }
+    if (tabId === 'charts') { renderChart(); renderCheckinChart(); renderMissStats(); }
     else if (tabId === 'history') { renderCalendar(); renderHistory(); }
     else if (tabId === 'register') renderCheckinCard();
   };
